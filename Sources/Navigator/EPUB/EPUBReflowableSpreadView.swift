@@ -11,9 +11,13 @@ import UIKit
 import WebKit
 
 /// A view rendering a spread of resources with a reflowable layout.
-final class EPUBReflowableSpreadView: EPUBSpreadView {
+final class EPUBReflowableSpreadView: EPUBSpreadView, ContinuousPageView {
     private var topConstraint: NSLayoutConstraint!
     private var bottomConstraint: NSLayoutConstraint!
+
+    weak var continuousScrollDelegate: ContinuousPageViewDelegate?
+    private var continuousScrollEnabled = false
+    private var continuousScrollHeight: CGFloat?
 
     private static let reflowableScript = loadScript(named: "readium-reflowable")
 
@@ -36,6 +40,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     override func clear() {
         super.clear()
 
+        continuousScrollDelegate = nil
+
         // Clean up go to continuations.
         for continuation in goToContinuations {
             continuation.resume()
@@ -54,7 +60,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         scrollView.alwaysBounceVertical = false
         scrollView.alwaysBounceHorizontal = false
 
-        scrollView.isPagingEnabled = !viewModel.scroll
+        scrollView.isPagingEnabled = !viewModel.scroll && !continuousScrollEnabled
+        scrollView.isScrollEnabled = !continuousScrollEnabled
 
         webView.translatesAutoresizingMaskIntoConstraints = false
         topConstraint = webView.topAnchor.constraint(equalTo: topAnchor)
@@ -91,7 +98,8 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
         super.applySettings()
 
         // Disables paginated mode if scroll is on.
-        scrollView.isPagingEnabled = !viewModel.scroll
+        scrollView.isPagingEnabled = !viewModel.scroll && !continuousScrollEnabled
+        scrollView.isScrollEnabled = !continuousScrollEnabled
 
         updateContentInset()
     }
@@ -99,7 +107,12 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     private func updateContentInset() {
         let contentInset = delegate?.spreadViewContentInset(self) ?? .zero
 
-        if viewModel.scroll {
+        if continuousScrollEnabled {
+            topConstraint.constant = 0
+            bottomConstraint.constant = 0
+            scrollView.contentInset = .zero
+
+        } else if viewModel.scroll {
             topConstraint.constant = 0
             bottomConstraint.constant = 0
             scrollView.contentInset = contentInset
@@ -142,6 +155,50 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
             return 0 ... 0
         }
         return progression
+    }
+
+    func prepareForContinuousScroll() async -> CGFloat? {
+        await spreadLoaded()
+
+        continuousScrollEnabled = true
+        scrollView.isPagingEnabled = false
+        scrollView.isScrollEnabled = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.bounces = false
+        scrollView.contentOffset = .zero
+        updateContentInset()
+
+        let result = await evaluateScript("readium.startContinuousScroll();")
+        guard case let .success(value) = result, let height = cgFloat(from: value) else {
+            return nil
+        }
+
+        continuousScrollHeight = height
+        return height
+    }
+
+    func continuousScrollOffset(for location: PageLocation) async -> CGFloat? {
+        switch location {
+        case .start:
+            return 0
+        case .end:
+            return continuousScrollHeight
+        case let .locator(locator):
+            guard let json = try? locator.jsonString() else { return nil }
+            let result = await evaluateScript("readium.continuousScrollOffset(\(json));")
+            guard case let .success(value) = result else { return nil }
+            return cgFloat(from: value)
+        }
+    }
+
+    private func cgFloat(from value: Any) -> CGFloat? {
+        (value as? NSNumber).map { CGFloat(truncating: $0) }
+    }
+
+    private func continuousHeightDidChange(_ body: Any) {
+        guard continuousScrollEnabled, let height = cgFloat(from: body) else { return }
+        continuousScrollHeight = height
+        continuousScrollDelegate?.continuousPageView(self, didUpdateHeight: height)
     }
 
     override func spreadDidLoad() async {
@@ -415,6 +472,7 @@ final class EPUBReflowableSpreadView: EPUBSpreadView {
     override func registerJSMessages() {
         super.registerJSMessages()
         registerJSMessage(named: "progressionChanged") { [weak self] in self?.progressionDidChange($0) }
+        registerJSMessage(named: "continuousScrollHeightChanged") { [weak self] in self?.continuousHeightDidChange($0) }
     }
 
     // MARK: - WKNavigationDelegate

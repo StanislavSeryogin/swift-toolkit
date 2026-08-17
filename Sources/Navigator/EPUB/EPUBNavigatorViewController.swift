@@ -462,6 +462,11 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         viewModel.viewSizeWillChange(view.bounds.size)
     }
 
+    override open func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePaginationContentInset()
+    }
+
     override open func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
 
@@ -550,6 +555,7 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     private func makePaginationView(hasPositions: Bool) -> PaginationView {
         let view = PaginationView(
             frame: .zero,
+            layoutMode: paginationLayoutMode,
             preloadPreviousPositionCount: hasPositions ? config.preloadPreviousPositionCount : 0,
             preloadNextPositionCount: hasPositions ? config.preloadNextPositionCount : 0,
             isScrollEnabled: isPaginationViewScrollingEnabled
@@ -560,11 +566,11 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     }
 
     private func invalidatePaginationView() {
-        guard let paginationView = paginationView else {
+        guard paginationView != nil else {
             return
         }
 
-        paginationView.isScrollEnabled = isPaginationViewScrollingEnabled
+        applySettings()
         reloadSpreads()
     }
 
@@ -653,7 +659,51 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     // MARK: - Navigator
 
     private var isPaginationViewScrollingEnabled: Bool {
-        !(config.disablePageTurnsWhileScrolling && settings.scroll)
+        if paginationLayoutMode == .continuousVertical {
+            return true
+        }
+        return !(config.disablePageTurnsWhileScrolling && settings.scroll)
+    }
+
+    private var paginationLayoutMode: PaginationLayoutMode {
+        if
+            publication.metadata.layout == .reflowable,
+            settings.scroll,
+            !settings.verticalText
+        {
+            return .continuousVertical
+        }
+        return .horizontal
+    }
+
+    private var effectiveContentInset: UIEdgeInsets {
+        if let inset = delegate?.navigatorContentInset(self) {
+            return inset
+        }
+
+        // Use only the device safe area, without the application's surrounding bars.
+        var insets = view.window?.safeAreaInsets ?? .zero
+
+        switch publication.metadata.epubLayout {
+        case .fixed:
+            // Tablets have no physical display cutout that requires content padding.
+            if UIDevice.current.userInterfaceIdiom != .phone {
+                insets = .zero
+            }
+
+        case .reflowable:
+            let configInset = config.contentInset(for: view.traitCollection.verticalSizeClass)
+            insets.top = max(insets.top, configInset.top)
+            insets.bottom = max(insets.bottom, configInset.bottom)
+        }
+
+        return insets
+    }
+
+    private func updatePaginationContentInset() {
+        paginationView?.contentInset = paginationLayoutMode == .continuousVertical
+            ? effectiveContentInset
+            : .zero
     }
 
     public var presentation: VisualNavigatorPresentation {
@@ -678,7 +728,37 @@ open class EPUBNavigatorViewController: InputObservableViewController,
             return (pendingLocator, nil)
         }
 
-        guard let spreadView = paginationView?.currentView as? EPUBSpreadView else {
+        guard let paginationView else {
+            return (nil, nil)
+        }
+
+        if paginationView.layoutMode == .continuousVertical {
+            var progressions: [ReadingOrder.Index: ClosedRange<Double>] = [:]
+            for page in paginationView.visiblePages {
+                guard let spreadView = page.view as? EPUBSpreadView else { continue }
+                for index in spreadView.spread.readingOrderIndices {
+                    progressions[index] = page.progression
+                }
+            }
+
+            guard
+                let firstIndex = progressions.keys.min(),
+                let lastIndex = progressions.keys.max()
+            else {
+                return (nil, nil)
+            }
+
+            return await EPUBViewportAndLocationCalculator.compute(
+                readingOrderIndices: firstIndex ... lastIndex,
+                progression: { progressions[$0] ?? 0 ... 0 },
+                readingOrder: readingOrder,
+                positionsByReadingOrder: positionsByReadingOrder,
+                tableOfContentsTitleByHref: tableOfContentsTitleByHref,
+                fallbackLocator: { [publication] in await publication.locate($0) }
+            )
+        }
+
+        guard let spreadView = paginationView.currentView as? EPUBSpreadView else {
             return (nil, nil)
         }
 
@@ -694,9 +774,21 @@ open class EPUBNavigatorViewController: InputObservableViewController,
     }
 
     public func firstVisibleElementLocator() async -> Locator? {
-        guard let spreadView = paginationView?.currentView as? EPUBSpreadView else {
+        guard let paginationView else {
             return nil
         }
+
+        if paginationView.layoutMode == .continuousVertical {
+            guard
+                let page = paginationView.visiblePages.first,
+                let spreadView = page.view as? EPUBSpreadView
+            else {
+                return nil
+            }
+            return await spreadView.findFirstVisibleElementLocator(in: page.visibleRect)
+        }
+
+        guard let spreadView = paginationView.currentView as? EPUBSpreadView else { return nil }
         return await spreadView.findFirstVisibleElementLocator()
     }
 
@@ -921,7 +1013,9 @@ open class EPUBNavigatorViewController: InputObservableViewController,
         }
 
         view.backgroundColor = settings.effectiveBackgroundColor.uiColor
+        paginationView?.setLayoutMode(paginationLayoutMode)
         paginationView?.isScrollEnabled = isPaginationViewScrollingEnabled
+        updatePaginationContentInset()
     }
 
     // MARK: - EPUB-specific extensions
@@ -1017,31 +1111,7 @@ extension EPUBNavigatorViewController: EPUBNavigatorViewModelDelegate {
 
 extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
     func spreadViewContentInset(_ spreadView: EPUBSpreadView) -> UIEdgeInsets {
-        if let inset = delegate?.navigatorContentInset(self) {
-            return inset
-        }
-
-        // We use the window's safeAreaInsets instead of the view's because we
-        // only want to take into account the device notch and status bar, not
-        // the application's bars.
-        var insets = view.window?.safeAreaInsets ?? .zero
-
-        switch publication.metadata.epubLayout {
-        case .fixed:
-            // With iPadOS and macOS, we aim to display content edge-to-edge
-            // since there are no physical notches or Dynamic Island like on the
-            // iPhone.
-            if UIDevice.current.userInterfaceIdiom != .phone {
-                insets = .zero
-            }
-
-        case .reflowable:
-            let configInset = config.contentInset(for: view.traitCollection.verticalSizeClass)
-            insets.top = max(insets.top, configInset.top)
-            insets.bottom = max(insets.bottom, configInset.bottom)
-        }
-
-        return insets
+        effectiveContentInset
     }
 
     func spreadViewDidLoad(_ spreadView: EPUBSpreadView) async {
@@ -1201,6 +1271,8 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
             return
         }
 
+        let frame = frame.map { view.convert($0, from: spreadView) }
+        let point = point.map { view.convert($0, from: spreadView) }
         for callback in callbacks {
             callback(OnDecorationActivatedEvent(decoration: decoration, group: group, rect: frame, point: point))
         }
@@ -1216,7 +1288,7 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
         }
         viewModel.editingActions.selection = Selection(
             locator: locator.copy(text: { $0 = text }),
-            frame: frame
+            frame: view.convert(frame, from: spreadView)
         )
     }
 
@@ -1271,6 +1343,10 @@ extension EPUBNavigatorViewController: PaginationViewDelegate {
         // Note that you should set the delegate before you load views
         // otherwise, when open the publication, you may miss the first
         // invocation.
+        updateCurrentLocation()
+    }
+
+    func paginationViewViewportDidChange(_ paginationView: PaginationView) {
         updateCurrentLocation()
     }
 

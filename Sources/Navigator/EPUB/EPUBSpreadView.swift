@@ -502,8 +502,20 @@ class EPUBSpreadView: UIView, Loggable, PageView {
         false
     }
 
-    func findFirstVisibleElementLocator() async -> Locator? {
-        let result = await evaluateScript("readium.findFirstVisibleLocator()")
+    func findFirstVisibleElementLocator(in visibleRect: CGRect? = nil) async -> Locator? {
+        let visibleBounds: String
+        if let visibleRect {
+            let bounds: JSONValue = .object([
+                "top": .double(Double(visibleRect.minY)),
+                "bottom": .double(Double(visibleRect.maxY)),
+            ])
+            guard let json = try? bounds.jsonString() else { return nil }
+            visibleBounds = json
+        } else {
+            visibleBounds = "null"
+        }
+
+        let result = await evaluateScript("readium.findFirstVisibleLocator(\(visibleBounds))")
         do {
             let link = spread.first.link
 

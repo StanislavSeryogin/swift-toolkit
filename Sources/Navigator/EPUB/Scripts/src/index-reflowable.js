@@ -7,8 +7,14 @@
 // Script used for reflowable resources.
 
 import "./index";
+import {
+  continuousScrollOffset,
+  startContinuousScroll,
+} from "./continuous-scroll";
 
 window.readium.isReflowable = true;
+window.readium.startContinuousScroll = startContinuousScroll;
+window.readium.continuousScrollOffset = continuousScrollOffset;
 
 // Once `index-reflowable.js` is being executed, this means that the spread is
 // starting to load, so it's the right time to send out the `spreadLoadStarted`

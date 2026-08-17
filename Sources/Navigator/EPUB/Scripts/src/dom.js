@@ -52,8 +52,8 @@ export function findNearestInteractiveElement(element) {
 
 /// Returns the `Locator` object to the first block element that is visible on
 /// the screen.
-export function findFirstVisibleLocator() {
-  const element = findElement(document.body);
+export function findFirstVisibleLocator(visibleBounds) {
+  const element = findElement(document.body, visibleBounds);
   return {
     href: "#",
     type: "application/xhtml+xml",
@@ -66,17 +66,17 @@ export function findFirstVisibleLocator() {
   };
 }
 
-function findElement(rootElement) {
+function findElement(rootElement, visibleBounds) {
   for (var i = 0; i < rootElement.children.length; i++) {
     const child = rootElement.children[i];
-    if (!shouldIgnoreElement(child) && isElementVisible(child)) {
-      return findElement(child);
+    if (!shouldIgnoreElement(child) && isElementVisible(child, visibleBounds)) {
+      return findElement(child, visibleBounds);
     }
   }
   return rootElement;
 }
 
-function isElementVisible(element) {
+function isElementVisible(element, visibleBounds) {
   if (readium.isFixedLayout) return true;
 
   if (element === document.body || element === document.documentElement) {
@@ -88,7 +88,11 @@ function isElementVisible(element) {
 
   const rect = element.getBoundingClientRect();
   if (isScrollModeEnabled()) {
-    return rect.bottom > 0 && rect.top < window.innerHeight;
+    const top = Number.isFinite(visibleBounds?.top) ? visibleBounds.top : 0;
+    const bottom = Number.isFinite(visibleBounds?.bottom)
+      ? visibleBounds.bottom
+      : window.innerHeight;
+    return rect.bottom > top && rect.top < bottom;
   } else {
     return rect.right > 0 && rect.left < window.innerWidth;
   }
