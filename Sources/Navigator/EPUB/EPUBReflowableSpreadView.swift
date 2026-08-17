@@ -447,7 +447,15 @@ final class EPUBReflowableSpreadView: EPUBSpreadView, ContinuousPageView {
         }
         progression = firstProgression ... lastProgression
 
-        setNeedsNotifyPagesDidChange()
+        if shouldNotifyPagesDidChangeImmediately {
+            notifyPagesDidChangeImmediately()
+        } else {
+            setNeedsNotifyPagesDidChange()
+        }
+    }
+
+    private var shouldNotifyPagesDidChangeImmediately: Bool {
+        !viewModel.scroll && !scrollView.isTracking && !scrollView.isDecelerating
     }
 
     private func setNeedsNotifyPagesDidChange() {
@@ -455,6 +463,11 @@ final class EPUBReflowableSpreadView: EPUBSpreadView, ContinuousPageView {
         // ie. https://stackoverflow.com/a/1857162/1474476
         NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(notifyPagesDidChange), object: nil)
         perform(#selector(notifyPagesDidChange), with: nil, afterDelay: 0.3)
+    }
+
+    private func notifyPagesDidChangeImmediately() {
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(notifyPagesDidChange), object: nil)
+        notifyPagesDidChange()
     }
 
     @objc private func notifyPagesDidChange() {
@@ -489,6 +502,25 @@ final class EPUBReflowableSpreadView: EPUBSpreadView, ContinuousPageView {
     }
 
     // MARK: - UIScrollViewDelegate
+
+    override func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        super.scrollViewDidEndScrollingAnimation(scrollView)
+        if !viewModel.scroll {
+            notifyPagesDidChangeImmediately()
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        if !viewModel.scroll {
+            notifyPagesDidChangeImmediately()
+        }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !viewModel.scroll && !decelerate {
+            notifyPagesDidChangeImmediately()
+        }
+    }
 
     override func scrollViewDidScroll(_ scrollView: UIScrollView) {
         super.scrollViewDidScroll(scrollView)
