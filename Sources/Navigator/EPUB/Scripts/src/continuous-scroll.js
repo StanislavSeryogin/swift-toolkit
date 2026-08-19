@@ -12,15 +12,20 @@ let pendingFrame;
 let lastReportedHeight;
 
 function contentHeight() {
+  const root = document.documentElement;
   const body = document.body;
-  if (!body) {
+  if (!root || !body) {
     return 0;
   }
 
-  const style = window.getComputedStyle(body);
-  const marginTop = parseFloat(style.marginTop) || 0;
-  const marginBottom = parseFloat(style.marginBottom) || 0;
-  return Math.max(1, Math.ceil(body.scrollHeight + marginTop + marginBottom));
+  // The vertical margins of the first and last children of `body` collapse
+  // through it, so `body.scrollHeight` does not include them. The root box
+  // contains the whole collapsed margin box of `body` and, unlike
+  // `scrollHeight`, is not inflated to the viewport height.
+  const rootHeight = root.getBoundingClientRect().height;
+  const bodyExtent =
+    body.getBoundingClientRect().top + window.scrollY + body.scrollHeight;
+  return Math.max(1, Math.ceil(Math.max(rootHeight, bodyExtent)));
 }
 
 function reportHeight() {
@@ -49,9 +54,12 @@ export function startContinuousScroll() {
   enabled = true;
   document.scrollingElement?.scrollTo({ left: 0, top: 0, behavior: "instant" });
 
-  if (!observer && window.ResizeObserver && document.body) {
+  if (!observer && window.ResizeObserver) {
     observer = new ResizeObserver(scheduleHeightReport);
-    observer.observe(document.body);
+    observer.observe(document.documentElement);
+    if (document.body) {
+      observer.observe(document.body);
+    }
   }
 
   if (document.fonts) {
