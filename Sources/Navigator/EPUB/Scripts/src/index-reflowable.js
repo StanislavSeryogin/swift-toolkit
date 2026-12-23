@@ -7,6 +7,7 @@
 // Script used for reflowable resources.
 
 import "./index";
+import "./selection-page-lock";
 import {
   continuousScrollOffset,
   startContinuousScroll,
