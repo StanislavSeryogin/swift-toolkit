@@ -68,6 +68,32 @@ enum EPUBViewportAndLocationCalculatorTests {
         }
     }
 
+    struct SelectionLocator {
+        @Test("attaches a selection in a later visible resource to the start of that resource")
+        func laterResource() {
+            let positions = makePositions(resourceCount: 3, positionsPerResource: 4)
+            let result = EPUBViewportAndLocationCalculator.selectionLocator(
+                currentLocation: positions[0][2],
+                selectionIndex: 1,
+                readingOrder: makeReadingOrder(count: 3),
+                positionsByReadingOrder: positions
+            )
+            #expect(result == positions[1][0])
+        }
+
+        @Test("keeps the current location for a selection in the first visible resource")
+        func firstResource() {
+            let positions = makePositions(resourceCount: 3, positionsPerResource: 4)
+            let result = EPUBViewportAndLocationCalculator.selectionLocator(
+                currentLocation: positions[0][2],
+                selectionIndex: 0,
+                readingOrder: makeReadingOrder(count: 3),
+                positionsByReadingOrder: positions
+            )
+            #expect(result == positions[0][2])
+        }
+    }
+
     @Suite("Locator - positions available") struct LocatorWithPositions {
         // 2 resources × 4 positions = 8 total.
         // Resource 0: totalProgression 0/8 … 3/8; resource 1: 4/8 … 7/8.

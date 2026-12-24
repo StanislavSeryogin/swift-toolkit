@@ -1280,8 +1280,14 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
 
     func spreadView(_ spreadView: EPUBSpreadView, selectionDidChange text: Locator.Text?, frame: CGRect) {
         guard
-            let locator = currentLocation,
-            let text = text
+            let currentLocation = currentLocation,
+            let text = text,
+            let locator = EPUBViewportAndLocationCalculator.selectionLocator(
+                currentLocation: currentLocation,
+                selectionIndex: spreadView.focusedResource ?? spreadView.spread.first.index,
+                readingOrder: readingOrder,
+                positionsByReadingOrder: positionsByReadingOrder
+            )
         else {
             viewModel.editingActions.selection = nil
             return

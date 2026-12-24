@@ -131,4 +131,35 @@ enum EPUBViewportAndLocationCalculator {
             return (locator, viewport)
         }
     }
+
+    /// Returns the locator a text selection is attached to.
+    ///
+    /// `currentLocation` describes the first visible resource. When several
+    /// resources are visible (continuous vertical layout), a selection made
+    /// in another one is attached to the start of its own resource.
+    ///
+    /// - Parameters:
+    ///   - currentLocation: The navigator's current location.
+    ///   - selectionIndex: Reading-order index of the resource holding the
+    ///     selection.
+    ///   - readingOrder: The publication's reading order links.
+    ///   - positionsByReadingOrder: Positions grouped by reading-order index.
+    ///     May be empty if the publication has no positions.
+    static func selectionLocator(
+        currentLocation: Locator,
+        selectionIndex: Int,
+        readingOrder: [Link],
+        positionsByReadingOrder: [[Locator]]
+    ) -> Locator? {
+        guard
+            let link = readingOrder.getOrNil(selectionIndex),
+            !link.url().isEquivalentTo(currentLocation.href)
+        else {
+            return currentLocation
+        }
+        return positionsByReadingOrder.getOrNil(selectionIndex)?.first
+            ?? link.mediaType.map {
+                Locator(href: link.url(), mediaType: $0, title: link.title, locations: .init(progression: 0))
+            }
+    }
 }
