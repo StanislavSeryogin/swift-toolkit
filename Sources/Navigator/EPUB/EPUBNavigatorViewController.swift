@@ -932,11 +932,22 @@ open class EPUBNavigatorViewController: InputObservableViewController,
                 }
                 self.decorations[group] = target
 
+                // Only the spreads whose decorations are already registered
+                // when this main actor job runs get a script. Any other loaded
+                // spread reads the decorations stored above once it is ready,
+                // so a script sent or queued now would reach it before its
+                // templates or after its own drawing.
                 if decorations.isEmpty {
                     for (_, pageView) in paginationView.loadedViews {
+                        guard
+                            let spreadView = pageView as? EPUBSpreadView,
+                            spreadView.hasRegisteredDecorations
+                        else {
+                            continue
+                        }
                         tasks.addTask {
                             guard !Task.isCancelled else { return }
-                            await (pageView as? EPUBSpreadView)?.evaluateScript(
+                            await spreadView.evaluateScript(
                                 // The updates command are using `requestAnimationFrame()`, so we need it for
                                 // `clear()` as well otherwise we might recreate a highlight after it has been
                                 // cleared.
@@ -946,17 +957,15 @@ open class EPUBNavigatorViewController: InputObservableViewController,
                     }
                 } else {
                     for (href, changes) in target.changesByHREF(from: source) {
-                        guard let script = changes.javascript(forGroup: group, styles: self.config.decorationTemplates) else {
+                        guard
+                            let script = changes.javascript(forGroup: group, styles: self.config.decorationTemplates),
+                            let spreadView = self.loadedSpreadViewForHREF(href),
+                            spreadView.hasRegisteredDecorations
+                        else {
                             continue
                         }
-                        tasks.addTask { @MainActor [weak self] in
-                            guard
-                                !Task.isCancelled,
-                                let spreadView = self?.loadedSpreadViewForHREF(href),
-                                spreadView.isSpreadLoaded
-                            else {
-                                return
-                            }
+                        tasks.addTask { @MainActor in
+                            guard !Task.isCancelled else { return }
                             await spreadView.evaluateScript(script, inHREF: href)
                         }
                     }
@@ -1151,6 +1160,10 @@ extension EPUBNavigatorViewController: EPUBSpreadViewDelegate {
             }
         }
 
+        // Set in the main actor job that read `decorations` above and hands
+        // the script to the web view, so that `apply(decorations:in:)` knows
+        // whether this spread already holds what was applied before this job.
+        spreadView.hasRegisteredDecorations = true
         await spreadView.evaluateScript("(function() {\n\(script)\n})();")
     }
 

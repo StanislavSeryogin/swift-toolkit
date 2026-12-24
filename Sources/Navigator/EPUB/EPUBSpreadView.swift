@@ -59,6 +59,12 @@ class EPUBSpreadView: UIView, Loggable, PageView {
     private var activityIndicatorStopWorkItem: DispatchWorkItem?
 
     private(set) var isSpreadLoaded = false
+
+    /// Set by the navigator in the main actor job that hands the decoration
+    /// templates and the decorations applied so far to this spread. A
+    /// decoration script evaluated from then on runs after them.
+    var hasRegisteredDecorations = false
+
     private var spreadLoadTask: Task<Void, Never>?
 
     required init(
